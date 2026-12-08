@@ -1,0 +1,359 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>S.Cb. Emotion-Aware Wrapper</title>
+<meta name="description" content="A privacy-first wrapper that makes any LLM emotion-aware: local emotion analysis, tone adaptation, PII redaction, and full transparency.">
+<style>
+  :root {
+    --bg: #f6f5f2; --surface: #ffffff; --surface-2: #f0eee9; --text: #1d1c1a; --muted: #6b6760;
+    --line: #e2dfd8; --accent: #3b5bdb; --accent-ink: #ffffff; --ok: #2b8a3e; --warn: #c2410c;
+    --user: #e7ecff; --code: #f3f1ec;
+    --anger: #e03131; --sadness: #3b82f6; --fear: #8b5cf6; --joy: #f59f00; --surprise: #0ca678; --love: #e64980; --neutral: #9a958c;
+    --radius: 14px; --mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #141413; --surface: #1d1c1b; --surface-2: #262523; --text: #ecebe8; --muted: #a29e96;
+      --line: #34322f; --accent: #7c9cff; --accent-ink: #0d1330; --ok: #51cf66; --warn: #ff922b;
+      --user: #232a45; --code: #262523;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  a { color: var(--accent); }
+  code, .mono { font-family: var(--mono); font-size: 0.86em; }
+
+  .wrap { max-width: 1240px; margin: 0 auto; padding: 20px 16px 28px; display: flex; flex-direction: column; gap: 16px; min-height: 100%; }
+  header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 20px; }
+  h1 { margin: 0; font-size: 22px; letter-spacing: -0.01em; }
+  h1 span { color: var(--muted); font-weight: 500; }
+  .tag { color: var(--muted); margin: 2px 0 0; max-width: 62ch; }
+  .links { display: flex; gap: 14px; font-size: 14px; }
+
+  .grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 16px; flex: 1; min-height: 0; }
+  @media (max-width: 900px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+
+  /* Chat */
+  .chat { display: flex; flex-direction: column; min-height: 560px; max-height: calc(100vh - 140px); }
+  @media (max-width: 900px) { .chat { max-height: none; min-height: 480px; } }
+  .log { flex: 1; overflow-y: auto; padding: 18px; display: flex; flex-direction: column; gap: 12px; }
+  .msg { max-width: 88%; padding: 10px 14px; border-radius: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .msg.user { align-self: flex-end; background: var(--user); border-bottom-right-radius: 4px; }
+  .msg.bot { align-self: flex-start; background: var(--surface-2); border-bottom-left-radius: 4px; }
+  .msg.bot p { margin: 0 0 8px; } .msg.bot p:last-child { margin: 0; }
+  .msg.bot ul { margin: 4px 0 8px; padding-left: 20px; }
+  .msg.bot code { background: var(--code); padding: 1px 5px; border-radius: 5px; }
+  .msg.err { align-self: center; color: var(--warn); background: none; font-size: 14px; }
+  .msg .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
+  .typing { color: var(--muted); font-style: italic; }
+  .chips { display: flex; gap: 8px; padding: 0 18px 12px; overflow-x: auto; scrollbar-width: none; }
+  .chips::-webkit-scrollbar { display: none; }
+  .chip { flex: none; border: 1px solid var(--line); background: var(--surface); color: var(--text); border-radius: 999px; padding: 6px 12px; font: inherit; font-size: 13px; cursor: pointer; }
+  .chip:hover { border-color: var(--accent); }
+  form { display: flex; gap: 8px; padding: 12px; border-top: 1px solid var(--line); }
+  textarea { flex: 1; resize: none; border: 1px solid var(--line); background: var(--bg); color: var(--text); border-radius: 10px; padding: 10px 12px; font: inherit; min-height: 44px; max-height: 140px; }
+  textarea:focus, .chip:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .send { border: 0; background: var(--accent); color: var(--accent-ink); border-radius: 10px; padding: 0 18px; font: inherit; font-weight: 600; cursor: pointer; }
+  .send:disabled { opacity: 0.5; cursor: default; }
+
+  /* Inspector */
+  .inspector { padding: 16px 18px; display: flex; flex-direction: column; gap: 16px; overflow-y: auto; max-height: calc(100vh - 140px); }
+  @media (max-width: 900px) { .inspector { max-height: none; } }
+  .inspector h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 0 0 8px; font-weight: 600; }
+  .toggles { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; }
+  .switch { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; cursor: pointer; user-select: none; }
+  .switch input { width: 34px; height: 20px; appearance: none; background: var(--line); border-radius: 999px; position: relative; cursor: pointer; transition: background .15s; margin: 0; }
+  .switch input::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .15s; }
+  .switch input:checked { background: var(--accent); }
+  .switch input:checked::after { transform: translateX(14px); }
+  .ghost { border: 1px solid var(--line); background: none; color: var(--text); border-radius: 8px; padding: 5px 10px; font: inherit; font-size: 13px; cursor: pointer; margin-left: auto; }
+
+  .steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+  .step { display: grid; grid-template-columns: 22px 1fr; gap: 10px; padding-bottom: 14px; position: relative; }
+  .step:not(:last-child)::before { content: ""; position: absolute; left: 10px; top: 22px; bottom: 0; width: 2px; background: var(--line); }
+  .num { width: 22px; height: 22px; border-radius: 50%; background: var(--surface-2); border: 1px solid var(--line); display: grid; place-items: center; font-size: 12px; font-weight: 600; color: var(--muted); }
+  .step.on .num { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  .step .title { font-weight: 600; font-size: 14px; }
+  .step .body { font-size: 13.5px; color: var(--muted); margin-top: 2px; }
+  .step .body b { color: var(--text); font-weight: 600; }
+  .bars { display: grid; grid-template-columns: 64px 1fr 40px; gap: 4px 8px; align-items: center; margin-top: 6px; font-size: 12.5px; }
+  .bar { height: 8px; background: var(--surface-2); border-radius: 999px; overflow: hidden; }
+  .bar > i { display: block; height: 100%; border-radius: 999px; transition: width .35s ease; }
+  .bars .v { text-align: right; color: var(--muted); font-family: var(--mono); font-size: 11.5px; }
+  .pill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; color: #fff; }
+  .hint { margin-top: 6px; padding: 8px 10px; border-left: 3px solid var(--accent); background: var(--surface-2); border-radius: 0 8px 8px 0; color: var(--text); font-size: 13px; }
+
+  .timeline { display: flex; gap: 4px; align-items: flex-end; height: 46px; padding: 4px 0; overflow-x: auto; }
+  .tick { flex: none; width: 14px; height: 40px; border-radius: 4px; overflow: hidden; display: flex; flex-direction: column-reverse; background: var(--surface-2); }
+  .tick > i { display: block; width: 100%; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--muted); margin-top: 6px; }
+  .legend span::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; background: var(--c); }
+  .empty { color: var(--muted); font-size: 13.5px; }
+
+  pre { margin: 0; background: var(--code); border-radius: 10px; padding: 10px 12px; overflow-x: auto; font-size: 12.5px; line-height: 1.45; }
+  .note { font-size: 12.5px; color: var(--muted); }
+  footer { color: var(--muted); font-size: 12.5px; text-align: center; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>S.Cb. <span>Emotion-aware LLM wrapper</span></h1>
+      <p class="tag">Sits in front of any OpenAI-compatible model. It reads the mood of each message locally, adapts the model's tone, strips personal data before it leaves, and shows you every step. Ask the guide below how it works.</p>
+    </div>
+    <nav class="links"><a href="https://github.com/youssofKarhani/S.Cb." rel="noopener">Source on GitHub</a><a href="/docs">API docs</a></nav>
+  </header>
+
+  <main class="grid">
+    <section class="card chat" aria-label="Chat with the guide">
+      <div class="log" id="log" aria-live="polite"></div>
+      <div class="chips" id="chips" aria-label="Things to try"></div>
+      <form id="form">
+        <label for="input" class="sr-only" style="position:absolute;left:-9999px">Message</label>
+        <textarea id="input" rows="1" placeholder="Ask the guide anything…" maxlength="2000"></textarea>
+        <button class="send" id="send" type="submit">Send</button>
+      </form>
+    </section>
+
+    <aside class="card inspector" aria-label="What the wrapper did">
+      <div>
+        <h2>Controls</h2>
+        <div class="toggles">
+          <label class="switch"><input type="checkbox" id="tAnalysis" checked> Emotion analysis</label>
+          <label class="switch"><input type="checkbox" id="tAdapt" checked> Tone adaptation</label>
+          <button class="ghost" id="forget" type="button" title="Delete what the wrapper remembers about this session">Forget me</button>
+        </div>
+      </div>
+
+      <div>
+        <h2>What the wrapper did with your last message</h2>
+        <ol class="steps" id="steps"><li class="empty">Send a message to see each step.</li></ol>
+      </div>
+
+      <div>
+        <h2>Mood over this conversation</h2>
+        <div class="timeline" id="timeline"><span class="empty">Builds up as you chat. Each bar is one of your messages.</span></div>
+        <div class="legend" id="legend"></div>
+      </div>
+
+      <div>
+        <h2>Use it from your own code</h2>
+        <pre id="snippet"></pre>
+        <p class="note">Bring your own provider key as the API key, or use <code>demo</code> for the rate-limited demo. Every response carries <code>X-SCb-*</code> headers that report what happened.</p>
+      </div>
+    </aside>
+  </main>
+  <footer>Nothing you type is stored. Session memory lives in RAM for 30 minutes (or until you press "Forget me"). Emotion is inferred from text only, and is not a diagnosis.</footer>
+</div>
+
+<script>
+(() => {
+  const EMOTIONS = ["anger", "sadness", "fear", "joy", "surprise", "love"];
+  const color = (e) => `var(--${e || "neutral"})`;
+
+  // The guide's instructions are plain text in this page: view source to see exactly what the model is told.
+  const GUIDE = `You are the guide for the S.Cb. live demo. Explain S.Cb. to visitors in a friendly, plain way.
+Facts (do not invent others):
+- S.Cb. is an open-source wrapper with an OpenAI-compatible API. Any app or SDK can use it by changing its base_url.
+- For each message it: (1) analyzes the user's emotion locally with a small bidirectional GRU model (ONNX, on CPU, a few milliseconds, six emotions: anger, sadness, fear, joy, surprise, love); (2) combines it with the last 4 messages of the session into a rolling mood; (3) if the mood is clear, adds a short tone hint for the model; (4) redacts emails, phone numbers, IBANs, card numbers and API keys before anything is sent to the model provider; (5) forwards to the model (currently GPT-OSS on Groq) and falls back to a second model if the first is rate-limited; (6) reports all of this in X-SCb-* response headers, which the panel on the right shows.
+- Nothing is stored. The session mood lives in memory for 30 minutes; "Forget me" deletes it immediately. Sending the header X-SCb-Analysis: off turns analysis off.
+- Privacy and the EU AI Act: it is meant for people to use on themselves, never to monitor others. It only reads text, not faces or voices.
+- Limits: the emotion model was trained on short English sentences, so sarcasm, other languages and long technical text can confuse it. Redaction is pattern-based and misses names and addresses.
+- It is a template: developers can plug in their own analyzers (for example toxicity or urgency) with a few lines of Python.
+How to answer: at most about 110 words, short paragraphs, no headings or tables. When it fits, end with one concrete thing the visitor could try in this demo (for example a frustrated message, a message containing a fake email, or turning a toggle off). If asked something unrelated, answer briefly and kindly.`;
+
+  const TRY = [
+    "What is this, in one minute?",
+    "Ugh, nothing works and I'm so annoyed right now",
+    "My email is jane.doe@example.com, can you remember it?",
+    "I'm really nervous about my exam tomorrow",
+    "How would I use this in my own app?",
+    "Is anything I type stored?",
+  ];
+
+  const $ = (id) => document.getElementById(id);
+  const log = $("log"), form = $("form"), input = $("input"), send = $("send");
+  const history = [];
+  let busy = false;
+
+  // A fresh session per page load: the mood history always matches the chat on screen.
+  const newId = () => (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now().toString(36));
+  let sessionId = newId();
+
+  function esc(s) { return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+  function renderMarkdown(text) {
+    // Tiny, safe renderer: escape first, then bold, inline code, bullet lists and paragraphs.
+    const inline = (s) => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
+    return text.trim().split(/\n{2,}/).map((block) => {
+      const lines = block.split("\n");
+      if (lines.every((l) => /^\s*([-*]|\d+\.)\s+/.test(l))) {
+        return "<ul>" + lines.map((l) => "<li>" + inline(l.replace(/^\s*([-*]|\d+\.)\s+/, "")) + "</li>").join("") + "</ul>";
+      }
+      return "<p>" + lines.map(inline).join("<br>") + "</p>";
+    }).join("");
+  }
+
+  function add(role, text, extra) {
+    const el = document.createElement("div");
+    el.className = "msg " + role;
+    if (role === "bot") el.innerHTML = renderMarkdown(text);
+    else el.textContent = text;
+    if (extra) el.prepend(extra);
+    log.appendChild(el);
+    log.scrollTop = log.scrollHeight;
+    return el;
+  }
+
+  function bars(scores) {
+    return `<div class="bars">${EMOTIONS.map((e) => {
+      const v = Math.max(0, Math.min(1, scores[e] || 0));
+      return `<span>${e}</span><div class="bar"><i style="width:${(v * 100).toFixed(1)}%;background:${color(e)}"></i></div><span class="v">${v.toFixed(2)}</span>`;
+    }).join("")}</div>`;
+  }
+  const pill = (label) => `<span class="pill" style="background:${color(label)}">${esc(label)}</span>`;
+
+  function renderSteps(meta, headers) {
+    const a = meta.analysis && meta.analysis.emotion;
+    const red = meta.redactions || {};
+    const nRed = Object.values(red).reduce((x, y) => x + y, 0);
+    const steps = [];
+    if (a) {
+      steps.push({ on: true, title: "Analyzed locally", body:
+        `This message reads as ${pill(a.message_label)}. ` +
+        (a.history_used
+          ? `Combined with your previous ${a.history_used === 1 ? "message" : a.history_used + " messages"}, the session mood is ${pill(a.label)}.`
+          : `It's the first message of the session, so the session mood is ${pill(a.label)}.`) + bars(a.message_scores) });
+    } else {
+      steps.push({ on: false, title: "Analysis off", body: "The wrapper didn't look at the message (header <code>X-SCb-Analysis: off</code>)." });
+    }
+    const hint = (meta.adapted || []).length;
+    steps.push(hint
+      ? { on: true, title: "Tone hint added", body: `Because the session mood is ${pill(a.label)}, the model was quietly told:<div class="hint">${esc(HINTS[a.label] || "")}</div>` }
+      : { on: false, title: "No tone hint", body: !a ? "Nothing to adapt to." : !toggles.adapt.checked ? "Tone adaptation is off."
+          : a.message_label !== "neutral" && a.label === "neutral"
+            ? "One strong message isn't enough to shift the session mood. That's deliberate, so the model doesn't overreact. Send another in the same tone."
+            : "The mood isn't strong enough to change the model's tone." });
+    steps.push(nRed
+      ? { on: true, title: `Redacted ${nRed} item${nRed === 1 ? "" : "s"}`, body: "Replaced before sending: " + Object.entries(red).map(([k, v]) => `<b>${v}× ${esc(k)}</b>`).join(", ") + ". The provider never saw the originals." }
+      : { on: false, title: "Nothing to redact", body: "No emails, phone numbers, IBANs, cards or keys found." });
+    steps.push({ on: true, title: "Forwarded to the model", body:
+      `<b>${esc(meta.model || "?")}</b>${meta.fallback ? " (fallback: the first model was rate-limited)" : ""}. The wrapper added <b>${meta.overhead_ms} ms</b> before forwarding. Request <span class="mono">${esc((meta.request_id || "").slice(0, 12))}</span>` });
+    $("steps").innerHTML = steps.map((s, i) => `<li class="step ${s.on ? "on" : ""}"><span class="num">${i + 1}</span><div><div class="title">${s.title}</div><div class="body">${s.body}</div></div></li>`).join("");
+  }
+  const HINTS = {
+    anger: "The user seems frustrated. Acknowledge it briefly, stay calm, and be concise and concrete.",
+    sadness: "The user seems down. Be warm and supportive without being dramatic.",
+    fear: "The user seems anxious. Be reassuring and give clear, simple next steps.",
+    joy: "The user seems in a good mood. Match their positive energy.",
+    surprise: "The user seems surprised. Briefly clarify what happened before going further.",
+    love: "The user is expressing warmth. Respond kindly.",
+  };
+
+  const tl = $("timeline");
+  function addTick(scores) {
+    if (tl.querySelector(".empty")) tl.innerHTML = "";
+    const total = EMOTIONS.reduce((s, e) => s + (scores[e] || 0), 0) || 1;
+    const t = document.createElement("div");
+    t.className = "tick";
+    t.title = EMOTIONS.map((e) => `${e} ${((scores[e] || 0) / total * 100).toFixed(0)}%`).join(", ");
+    t.innerHTML = EMOTIONS.map((e) => `<i style="height:${((scores[e] || 0) / total * 100).toFixed(1)}%;background:${color(e)}"></i>`).join("");
+    tl.appendChild(t);
+    tl.scrollLeft = tl.scrollWidth;
+  }
+  $("legend").innerHTML = EMOTIONS.map((e) => `<span style="--c:${color(e)}">${e}</span>`).join("");
+
+  const base = location.origin + "/v1";
+  $("snippet").textContent =
+`from openai import OpenAI
+
+client = OpenAI(base_url="${base}",
+                api_key="demo")  # or your Groq key
+r = client.chat.completions.with_raw_response.create(
+    model="auto",
+    messages=[{"role": "user", "content": "I'm stuck, help"}])
+print(r.headers["X-SCb-Analysis-Result"])
+print(r.parse().choices[0].message.content)`;
+
+  const toggles = { analysis: $("tAnalysis"), adapt: $("tAdapt") };
+  toggles.analysis.addEventListener("change", () => { toggles.adapt.disabled = !toggles.analysis.checked; });
+
+  async function ask(text) {
+    if (busy || !text.trim()) return;
+    busy = true; send.disabled = true;
+    add("user", text);
+    history.push({ role: "user", content: text });
+    const typing = add("bot", "…");
+    typing.classList.add("typing");
+    try {
+      const res = await fetch("/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": "Bearer demo",
+          "X-SCb-Session": sessionId,
+          "X-SCb-Analysis": toggles.analysis.checked ? "on" : "off",
+          "X-SCb-Adapt": toggles.adapt.checked ? "on" : "off",
+        },
+        body: JSON.stringify({ model: "auto", messages: [{ role: "system", content: GUIDE }, ...history.slice(-12)] }),
+      });
+      const data = await res.json().catch(() => ({}));
+      typing.remove();
+      if (!res.ok) {
+        history.pop();
+        const msg = (data.error && data.error.message) || `Request failed (${res.status}).`;
+        add("err", res.status === 429 ? `The demo is busy or you've reached its limit: ${msg}` : msg);
+        return;
+      }
+      const reply = (data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content) || "…";
+      history.push({ role: "assistant", content: reply });
+      add("bot", reply);
+      if (data.scb) {
+        renderSteps(data.scb, res.headers);
+        const a = data.scb.analysis && data.scb.analysis.emotion;
+        if (a) addTick(a.message_scores);
+      }
+    } catch (err) {
+      typing.remove();
+      history.pop();
+      add("err", "Couldn't reach the wrapper. Check your connection and try again.");
+    } finally {
+      busy = false; send.disabled = false; input.focus();
+    }
+  }
+
+  $("forget").addEventListener("click", async () => {
+    try { await fetch("/v1/sessions/" + encodeURIComponent(sessionId), { method: "DELETE" }); } catch {}
+    sessionId = newId();
+    history.length = 0;
+    log.innerHTML = "";
+    tl.innerHTML = '<span class="empty">Builds up as you chat. Each bar is one of your messages.</span>';
+    $("steps").innerHTML = '<li class="empty">Session forgotten. The wrapper no longer holds anything about it.</li>';
+    greet();
+  });
+
+  const chips = $("chips");
+  TRY.forEach((t) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "chip"; b.textContent = t;
+    b.addEventListener("click", () => ask(t));
+    chips.appendChild(b);
+  });
+
+  form.addEventListener("submit", (e) => { e.preventDefault(); const t = input.value; input.value = ""; autosize(); ask(t); });
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); form.requestSubmit(); } });
+  function autosize() { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, 140) + "px"; }
+  input.addEventListener("input", autosize);
+
+  function greet() {
+    add("bot", "Hi! I'm a normal LLM, but every message you send passes through **S.Cb.** first. It reads the mood locally, adapts my tone, and strips personal data before I see it.\n\nTry one of the suggestions below and watch the \"What the wrapper did\" panel. Or just ask me how it works.");
+  }
+  greet();
+})();
+</script>
+</body>
+</html>

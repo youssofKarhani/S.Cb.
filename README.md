@@ -1,104 +1,128 @@
-# S.Cb. — Multimodal Sentiment-aware Chatbot for Discord
+# S.Cb. — make any LLM emotion-aware, privately
 
-S.Cb. (Sentiment-aware Chatbot) is a sophisticated Discord companion that bridges the gap between large-scale language generation and local emotional intelligence. By combining Google Gemini's generative capabilities with a custom-trained, lightweight GRU (Gated Recurrent Unit) neural network, S.Cb. provides responses that are contextually aware and emotionally resonant.
+S.Cb. is a small **OpenAI-compatible wrapper** that sits in front of any LLM. For every message it:
 
----
+1. **reads the user's mood locally**, using a bidirectional-GRU emotion model running in-process on CPU (ONNX);
+2. **adapts the model's tone**, adding a short system hint when the conversation's mood is clear (frustrated → concise and calm, anxious → reassuring, …);
+3. **redacts personal data** (emails, phone numbers, IBANs, card numbers, API keys) before anything leaves for the provider;
+4. **forwards** the request, falling back to a second model when the first is rate-limited;
+5. **reports every decision** in `X-SCb-*` response headers. Nothing is stored.
 
-## Key Features
+Any app that speaks the OpenAI API can use it by changing one line: the `base_url`.
 
-- **Hybrid Intelligence Architecture:** Leverages Gemini 1.5 Flash for fluent conversation and a local GRU model for real-time sentiment analysis across six core emotions: Anger, Sadness, Fear, Joy, Surprise, and Love.
-- **Weighted Emotional State:** Implements a proprietary algorithm that tracks conversational context over a rolling window. This ensures the bot maintains a realistic perception of the user's mood, preventing erratic emotional shifts from single-word inputs.
-- **Dynamic Emotional Triggers:** Users can configure autonomous reactions based on detected emotions. For example, the bot can interface with music players to suggest tracks that match or mitigate the user's current emotional state.
-- **Persistent Personalization:** Integrates with a MySQL backend to store interaction history and emotional trends, allowing for a consistent personality across multiple sessions.
-- **Flexible Deployment:** Optimized for both local development and cloud hosting platforms like Railway, with full support for modern dependency management via uv.
+**▶ Live demo:** _coming soon_ — a model connected through the wrapper explains how it works, while a panel shows live what the wrapper did with each message.
 
----
+```python
+from openai import OpenAI
 
-## Getting Started
-
-### Prerequisites
-- **Python 3.13 or higher**
-- **uv** for high-performance dependency management.
-- **MySQL Database** for state persistence.
-- **API Keys:** A Gemini API key and a Discord Bot Token are required.
-
-### Installation
-1. **Clone the repository:**
-   ```bash
-   git clone https://github.com/youssofKarhani/S.Cb..git
-   cd S.Cb.
-   ```
-
-2. **Setup environment variables:**
-   Create a .env file in the root directory:
-   ```env
-   DISCORD_TOKEN="your_discord_bot_token"
-   GEMINI_API_KEY="your_gemini_api_key"
-   ```
-
-3. **Install dependencies:**
-   ```bash
-   uv sync
-   ```
-
-4. **Initialize Database:**
-   Apply the provided schema.sql to your MySQL instance to create the necessary tables for user tracking and chat history.
-
-### Running the Application
-```bash
-uv run main.py
+client = OpenAI(base_url="https://<demo-url>/v1", api_key="demo")  # or your own Groq key
+client.chat.completions.create(model="auto", messages=[{"role": "user", "content": "nothing works, I'm so annoyed"}])
 ```
 
----
+## Why
 
-## Interaction Guide
+Most LLM apps ignore *how* the person is doing, and most "emotion AI" ignores privacy. S.Cb. shows both can be had cheaply. The analysis is local and transparent, the user can switch it off, and the provider only ever sees a redacted prompt. It's also a **template**: the emotion model is just the first *analyzer*, and you can plug in your own (toxicity, urgency, topic, …) with a few lines of Python.
 
-| Method | Description |
-| :--- | :--- |
-| ! [message] | Standard channel interaction. The bot replies directly in the chat. |
-| !? [message] | Private interaction. The bot processes the request and replies via DM. |
-| !#customize | Opens the configuration menu for emotional triggers and song assignments. |
-| !#1, [emo], [lv], [song] | Configures a specific trigger (e.g., !#1, sadness, 2, Moonlight Sonata). |
-| §join | Commands the bot to join your current voice channel. |
+## How it works
 
----
+```mermaid
+flowchart LR
+    C[Any OpenAI client<br/>SDK · chat UI · demo page] -->|POST /v1/chat/completions| W
+    subgraph W[S.Cb. wrapper · one small container]
+        A[Analyzers<br/>emotion GRU, ONNX, CPU] --> S[Rolling mood<br/>last 4 msgs, RAM only, 30 min TTL]
+        S --> H[Tone hint<br/>system message]
+        H --> R[PII / secret redaction]
+    end
+    R -->|redacted prompt| P[LLM provider<br/>Groq gpt-oss-120b → 20b on 429]
+    P --> W
+    W -->|reply + X-SCb-* headers| C
+```
 
-## Roadmap and Contribution Opportunities
+| Header | Meaning |
+|---|---|
+| `X-SCb-Analysis-Result` | JSON per analyzer: session mood label + scores, this message's label + scores, history used |
+| `X-SCb-Adapted` | which analyzer changed the prompt (e.g. `emotion:anger`), or `none` |
+| `X-SCb-Redactions` | number of items redacted before forwarding |
+| `X-SCb-Model` / `X-SCb-Fallback` | model that answered, and whether a rate-limited one was skipped |
+| `X-SCb-Overhead-Ms` | time the wrapper added before forwarding |
+| `X-Request-Id` | correlates with the wrapper's logs |
 
-S.Cb. is an evolving project, and we are actively looking for contributors to help expand its capabilities. Below is a list of current priorities where your expertise could make a significant impact:
+Request headers: `X-SCb-Session` (keeps a rolling mood across calls), `X-SCb-Analysis: off` (plain proxy), `X-SCb-Adapt: off` (analyze, but never touch the prompt).
 
-### High Priority Improvements
-- **Configuration Externalization:** Transition hardcoded variables and song assignments in the bot logic into a structured configuration system (YAML/JSON) or database-driven settings.
-- **Enhanced Error Resilience:** Improve the exception handling framework to provide more descriptive feedback and graceful recovery during API or database connectivity issues.
-- **API Modernization:** Refine the interaction with the Google Generative AI SDK to utilize the latest features of Gemini 1.5 Pro and Flash, including system instructions and safer content filtering.
+## Design decisions
 
-### Feature Expansion
-- **True Multimodal Analysis:** While the framework is designed for it, the bot currently lacks robust logic for processing image and audio attachments. We need contributors to help integrate CV (Computer Vision) and ASR (Automatic Speech Recognition) modules.
-- **Universal Music Integration:** Replace the current brittle dependency on a specific music bot ID with a standardized integration for popular Discord music libraries or direct Spotify/YouTube API support.
-- **Automated Testing:** The project currently lacks a comprehensive test suite. Implementing unit and integration tests using pytest would greatly increase stability.
+- **Stateless and private by design.** Message content is never written anywhere. The rolling mood is 4 score vectors per session, held in memory with a 30-minute idle TTL, and deletable immediately via `DELETE /v1/sessions/{id}`. A restart forgets everything, on purpose.
+- **Bring your own key.** A caller's `Authorization: Bearer <provider key>` is forwarded and never stored. Without one (`api_key="demo"`), the owner's key is used under strict guards: per-IP and global daily request caps, a max-token clamp, an input-size cap, and only the configured models. That's what keeps a public demo at roughly $0.
+- **Fallback, not retries.** On HTTP 429 the next model in `SCB_MODELS` is tried at once. Other errors are passed through unchanged with the wrapper's headers, and an unreachable provider returns `502`.
+- **Streaming pass-through.** `stream: true` responses are relayed chunk by chunk. All decisions are made before the upstream call, so the headers are already final when streaming starts.
+- **EU AI Act / GDPR.** The AI Act's "emotion recognition" covers inference from *biometric* data; S.Cb. reads text only. It's still built as if the strictest reading applied: self-use only (no way to view anyone else's mood), transparency headers, opt-out, data minimisation. See [ADR 001](docs/adr-001-ai-act-scope.md).
 
-### Architecture and DevOps
-- **Containerization:** Creation of a optimized Dockerfile for easier deployment across diverse environments.
-- **Documentation:** Expanding code-level documentation and docstrings to improve maintainability for new contributors.
+## Measured results
 
----
+| What | Result |
+|---|---|
+| Wrapper overhead, short message (analysis + redaction) | **p50 22 ms · p95 23 ms** |
+| Wrapper overhead, ~120-word message | p50 39 ms · p95 41 ms |
+| ONNX export vs. original Keras model | max probability difference < 1e-3 (golden tests) |
+| Padding to *words + 128* instead of 500 steps | 1606/1606 labels identical, max diff 2.7e-4, **~3.5× faster** for short messages |
+| Tokenizer reimplementation vs. Keras | 3008/3008 sequences identical. Drops TensorFlow and keras-preprocessing from runtime: 7 runtime dependencies, ~150 MB RAM |
 
-## Technical Overview
+The overhead numbers come from `uv run examples/benchmark.py` (mocked instant upstream, 300 requests, one ONNX thread, an Intel laptop CPU on Windows). They are the wrapper's own cost, not the LLM's latency, and they will differ on other hardware.
 
-The "Brain" of S.Cb. resides in its coordination layer, which fuses data from two distinct sources:
-- **Generation:** Handled by Gemini 1.5 Flash, providing rapid and intelligent text generation.
-- **Sentiment Logic:** A local GRU model processes inputs through a 500-token window. The resulting sentiment vector is then passed through a weighted average filter, which considers previous states and frequency-based rules to determine the final emotional output.
+The emotion model is a bidirectional GRU (128 units, frozen 300-d embeddings) trained on the 6-class English *emotion* dataset (anger, sadness, fear, joy, surprise, love). It reached ~93% accuracy on the held-out split during training ([notebook](jupyter/Model_2_training.ipynb)). That split was also used for validation, so treat the number as optimistic.
 
----
+## Use it as a template
 
-## Privacy and Ethics
+```python
+from scb.analyzers import Analysis, EmotionAnalyzer
+from scb.app import create_app
 
-S.Cb. is designed with transparency in mind. Sentiment analysis is performed locally to minimize data exposure, though text content is processed by Google's Gemini API to generate responses. Users should be aware that interaction history is stored in the connected MySQL database for personalization purposes.
+class ShoutingAnalyzer:
+    name = "shouting"
+    def analyze(self, text, history) -> Analysis:
+        caps = sum(c.isupper() for c in text) / max(1, sum(c.isalpha() for c in text))
+        return Analysis(label="shouting" if caps > 0.6 else "calm", scores={"shouting": caps},
+                        hint="The user is typing in all caps; keep it calm and short." if caps > 0.6 else None)
 
----
+app = create_app(analyzers=[EmotionAnalyzer(), ShoutingAnalyzer()])
+```
 
-## License
+The full version is in [examples/custom_analyzer.py](examples/custom_analyzer.py). Analyzer results appear in `X-SCb-Analysis-Result`, and their hints are given to the model.
 
-This project is licensed under the terms found in the LICENSE file. If no license is provided, all rights are reserved.
+## Run it
 
-*Developed for the exploration of emotional intelligence in conversational AI.*
+```bash
+uv sync
+uv run pytest                                   # 56 tests, no network or API key needed
+uv run examples/mock_upstream.py &              # optional: fake provider that echoes what it received
+UPSTREAM_BASE_URL=http://127.0.0.1:8001/v1 GROQ_API_KEY=mock SCB_MODELS=mock-a uv run main.py
+# open http://localhost:8000 for the demo; or with a real key:
+GROQ_API_KEY=gsk_... uv run main.py
+uv run --with openai examples/quickstart.py
+```
+
+| Env var | Default | |
+|---|---|---|
+| `GROQ_API_KEY` | none | owner key for the demo path; without it, callers must bring their own key |
+| `UPSTREAM_BASE_URL` | `https://api.groq.com/openai/v1` | any OpenAI-compatible provider |
+| `SCB_MODELS` | `openai/gpt-oss-120b,openai/gpt-oss-20b` | fallback order for `model: "auto"` |
+| `SCB_DEMO_PER_IP_HOUR` / `SCB_DEMO_PER_DAY` | 20 / 300 | demo request caps |
+| `SCB_DEMO_MAX_TOKENS` / `SCB_DEMO_MAX_CHARS` | 500 / 6000 | demo output and input caps |
+| `SCB_METRICS_TOKEN` | none | if set, `/metrics` requires it as a Bearer token |
+
+Endpoints: `POST /v1/chat/completions`, `GET /v1/models`, `DELETE /v1/sessions/{id}`, `GET /healthz`, `GET /metrics` (Prometheus: latency, overhead, analyzer time, fallbacks, redactions, rate-limit hits), `GET /` (demo), `GET /docs` (OpenAPI).
+
+Deploys as a single small container (e.g. Railway: `Procfile` → `python main.py`, which binds `$PORT`). No database, no volume.
+
+## Limitations
+
+- The emotion model was trained on short English sentences. Sarcasm, other languages, code and long technical text confuse it. It's a mood signal, not a diagnosis.
+- Redaction is pattern-based. It misses names, addresses and free-text personal details, and can't catch secrets in unusual formats.
+- Rate limits and session memory are per process. Running several replicas would need a shared store such as Redis.
+- Only the OpenAI-style `chat/completions` API is wrapped. Tools that speak only Anthropic's API (or others) can't point at it yet.
+
+**Next:** OpenTelemetry traces, an evaluation set of real chat-style messages (to measure the domain gap), and a confidence-based cascade that hands uncertain messages to an LLM classifier.
+
+## History
+
+S.Cb. began as a Discord chatbot pairing GPT-3 with this GRU emotion model and a MySQL history. In 2026 it was rebuilt as a provider-agnostic wrapper. The model was converted from Keras 2 to ONNX (outputs verified), the TensorFlow runtime was dropped, the weighting algorithm was fixed (it crashed for users with fewer than 4 messages), and the Discord and database layers were removed in favour of a stateless design.
