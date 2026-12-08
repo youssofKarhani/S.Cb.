@@ -10,12 +10,12 @@ S.Cb. is a small **OpenAI-compatible wrapper** that sits in front of any LLM. Fo
 
 Any app that speaks the OpenAI API can use it by changing one line: the `base_url`.
 
-**▶ Live demo:** _coming soon_ — a model connected through the wrapper explains how it works, while a panel shows live what the wrapper did with each message.
+**▶ Live demo: [scb-production-d0f60573.up.railway.app](https://scb-production-d0f60573.up.railway.app)** — a model connected through the wrapper explains how it works, while a panel shows live what the wrapper did with each message.
 
 ```python
 from openai import OpenAI
 
-client = OpenAI(base_url="https://<demo-url>/v1", api_key="demo")  # or your own Groq key
+client = OpenAI(base_url="https://scb-production-d0f60573.up.railway.app/v1", api_key="demo")  # or your Groq key
 client.chat.completions.create(model="auto", messages=[{"role": "user", "content": "nothing works, I'm so annoyed"}])
 ```
 
@@ -61,13 +61,14 @@ Request headers: `X-SCb-Session` (keeps a rolling mood across calls), `X-SCb-Ana
 
 | What | Result |
 |---|---|
-| Wrapper overhead, short message (analysis + redaction) | **p50 22 ms · p95 23 ms** |
-| Wrapper overhead, ~120-word message | p50 39 ms · p95 41 ms |
+| Wrapper overhead in production (Railway, 0.5 vCPU, short message) | **5.7–8.3 ms** (5 live requests) |
+| Wrapper overhead on a laptop, short message (benchmark script) | p50 22 ms · p95 23 ms |
+| Wrapper overhead on a laptop, ~120-word message | p50 39 ms · p95 41 ms |
 | ONNX export vs. original Keras model | max probability difference < 1e-3 (golden tests) |
 | Padding to *words + 128* instead of 500 steps | 1606/1606 labels identical, max diff 2.7e-4, **~3.5× faster** for short messages |
 | Tokenizer reimplementation vs. Keras | 3008/3008 sequences identical. Drops TensorFlow and keras-preprocessing from runtime: 7 runtime dependencies, ~150 MB RAM |
 
-The overhead numbers come from `uv run examples/benchmark.py` (mocked instant upstream, 300 requests, one ONNX thread, an Intel laptop CPU on Windows). They are the wrapper's own cost, not the LLM's latency, and they will differ on other hardware.
+Overhead is the wrapper's own cost before forwarding (analysis + redaction), not the LLM's latency. The production figure is the `X-SCb-Overhead-Ms` header from live requests. The laptop figures come from `uv run examples/benchmark.py` (mocked instant upstream, 300 requests, one ONNX thread, Windows), which is noticeably slower than the Linux server.
 
 The emotion model is a bidirectional GRU (128 units, frozen 300-d embeddings) trained on the 6-class English *emotion* dataset (anger, sadness, fear, joy, surprise, love). It reached ~93% accuracy on the held-out split during training ([notebook](jupyter/Model_2_training.ipynb)). That split was also used for validation, so treat the number as optimistic.
 
